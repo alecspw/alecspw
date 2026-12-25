@@ -203,7 +203,8 @@ def logo(word, x, y, w):
 
 
 def receipt(bill, today, last, phone):
-    """One tall scene, cut into slices so each line can be a link. A slice holds all the paper that passes behind it.
+    """One tall scene, cut into slices so each line can be a link. Every slice prints its own line, because
+    slices are separate pictures and never load at the same moment: anything moving across a cut would tear.
     The cuts fall on the ruled lines of the paper, every 20, so a seam looks like one of them."""
     items = []  # (top, drawing)
     add = lambda y, d: items.append((y, d))
@@ -222,7 +223,7 @@ def receipt(bill, today, last, phone):
     add(136, text('Small, fast software', 195, 146, note, at='c') + text('that trusts no input', 195, 162, note, at='c'))
     add(178, text(f'Bill #{bill}', L, 189, small) + text(today.strftime('%d/%m/%Y'), R, 189, small, at='r'))
     add(208, f'<path d="M{L} 208H{R}" stroke="#808080" stroke-opacity=".7" stroke-width="2" stroke-dasharray="4 4"/>')
-    add(218, f'<rect x="52" y="220" width="286" height="40" rx="2" fill="{INK}"/>')
+    add(220, f'<rect x="52" y="220" width="286" height="40" rx="2" fill="{INK}"/>')
     for i, (name, label, value, _) in enumerate(ITEMS):
         line(220 + 40 * i, name, label, value, PAPER if i == 0 else INK)
     add(470, f'<path d="M{L} 471H{R}" stroke="#808080" stroke-opacity=".7" stroke-width="2" stroke-dasharray="4 4"/>')
@@ -237,10 +238,9 @@ def receipt(bill, today, last, phone):
     add(678, text('made with', x, 689, note) + icon('heart', x + long('made with ', note), 679.5, 1.7) + text('by alecs', x + long('made with    ', note), 689, note))
 
     slot, H = 726, 842
-    feed = '.p{animation:p 1.8s .2s both steps(36)}@keyframes p{0%{transform:translateY(730px)}100%{transform:none}}'
-    glow = '.lit{animation:t 6s infinite ease-in-out}@keyframes t{0%,100%{opacity:1}50%{opacity:0}}'  # only where the lights end up
-    mach = ('.j{animation:j .1s .2s 18 steps(2)}@keyframes j{50%{transform:translate(.4px,.3px)}}.led{animation:l .2s .2s 9 steps(2)}@keyframes l{50%{opacity:.25}}'
-            '.on{opacity:0;animation:a 2s both step-end}@keyframes a{0%{opacity:1}100%{opacity:0}}.off{animation:o 2s both step-end}@keyframes o{0%{opacity:0}100%{opacity:1}}')
+    glow = '.lit{animation:t 6s infinite ease-in-out}@keyframes t{0%,100%{opacity:1}50%{opacity:0}}'
+    mach = ('.j{animation:j .1s .1s 15 steps(2)}@keyframes j{50%{transform:translate(.4px,.3px)}}.led{animation:l .2s .1s 8 steps(2)}@keyframes l{50%{opacity:.25}}'
+            '.on{opacity:0;animation:a 1.7s both step-end}@keyframes a{0%{opacity:1}100%{opacity:0}}.off{animation:o 1.7s both step-end}@keyframes o{0%{opacity:0}100%{opacity:1}}')
     X, W, width = (0, 390, 1170) if phone else (-87, 564, 846)
     board = (f'<defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="{H}"><stop stop-color="#34302b"/><stop offset="1" stop-color="#221e1b"/></linearGradient>'
              '<radialGradient id="q" gradientUnits="userSpaceOnUse" cx="195" cy="0" r="400"><stop stop-color="#fff4cd" stop-opacity=".08"/><stop offset=".7" stop-color="#fff4cd" stop-opacity="0"/></radialGradient>'
@@ -252,11 +252,20 @@ def receipt(bill, today, last, phone):
     titles = ['ALECS. Small, fast software that trusts no input.', *(f'{i[1]}: {i[2]}' for i in ITEMS), f'Make it small, try to break it, give it away. Total $0.00. Last worked on {last}.']
     for k, name in enumerate(names):
         a, b, foot = cuts[k], cuts[k + 1], k == len(names) - 1
-        paper = f'<g class="p"><g transform="translate(24)">{sheet(342, 790, 24, 20)}</g>{ring}{"".join(d for y, d in items if y < b)}</g>'
+        ink = ''.join(d for y, d in items if a <= y < b)
+        if k == 0:
+            way, late, long_, n, extra = f'translateY(-{b}px)', .1, .4, 11, glow
+        elif foot:
+            way, late, long_, n, extra = f'translateY(-{b - a}px)', 1.1, .55, 19, mach
+        else:
+            way, late, long_, n, extra = 'translateX(-300px)', .4 + k * .1, .2, 12, ''
+        css = f'.w{{animation:w {long_}s {round(late, 2)}s both steps({n})}}@keyframes w{{0%{{transform:{way}}}}}' + extra
+        paper = (f'<clipPath id="w"><rect class="w" x="45" y="{a}" width="300" height="{b - a}"/></clipPath><g transform="translate(24)">{sheet(342, 790, 24, 20)}</g>'
+                 + (ring if k == 0 else '') + f'<g clip-path="url(#w)">{ink}</g>')
         if foot:
             place = f'<g transform="translate(0 {slot - 60})">'
             paper = f'<clipPath id="s"><path d="M0 0h390v{slot}H0z"/></clipPath>{GRAD}{place}{REAR}</g><g clip-path="url(#s)">{paper}</g>{place}<g class="j">{machine(bill)}</g></g>'
-        save(('phone-' if phone else '') + 'receipt-' + name, (X, a, W, b - a), titles[k], feed + (mach if foot else glow if k == 0 else ''), board + paper, width)
+        save(('phone-' if phone else '') + 'receipt-' + name, (X, a, W, b - a), titles[k], css, board + paper, width)
 
 
 # ---------------------------------------------------------------- the strips
