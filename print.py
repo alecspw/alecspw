@@ -237,9 +237,10 @@ def receipt(bill, today, last, phone):
     add(678, text('made with', x, 689, note) + icon('heart', x + long('made with ', note), 679.5, 1.7) + text('by alecs', x + long('made with    ', note), 689, note))
 
     slot, H = 726, 842
-    feed = '.p{animation:p 7.2s .6s both steps(36)}@keyframes p{0%{transform:translateY(730px)}100%{transform:none}}.lit{animation:t 6s infinite ease-in-out}@keyframes t{0%,100%{opacity:1}50%{opacity:0}}'
-    mach = ('.j{animation:j .1s .6s 72 steps(2)}@keyframes j{50%{transform:translate(.4px,.3px)}}.led{animation:l .4s .6s 18 steps(2)}@keyframes l{50%{opacity:.25}}'
-            '.on{opacity:0;animation:a 7.8s both step-end}@keyframes a{0%{opacity:1}100%{opacity:0}}.off{animation:o 7.8s both step-end}@keyframes o{0%{opacity:0}100%{opacity:1}}')
+    feed = '.p{animation:p 1.8s .2s both steps(36)}@keyframes p{0%{transform:translateY(730px)}100%{transform:none}}'
+    glow = '.lit{animation:t 6s infinite ease-in-out}@keyframes t{0%,100%{opacity:1}50%{opacity:0}}'  # only where the lights end up
+    mach = ('.j{animation:j .1s .2s 18 steps(2)}@keyframes j{50%{transform:translate(.4px,.3px)}}.led{animation:l .2s .2s 9 steps(2)}@keyframes l{50%{opacity:.25}}'
+            '.on{opacity:0;animation:a 2s both step-end}@keyframes a{0%{opacity:1}100%{opacity:0}}.off{animation:o 2s both step-end}@keyframes o{0%{opacity:0}100%{opacity:1}}')
     X, W, width = (0, 390, 1170) if phone else (-87, 564, 846)
     board = (f'<defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="{H}"><stop stop-color="#34302b"/><stop offset="1" stop-color="#221e1b"/></linearGradient>'
              '<radialGradient id="q" gradientUnits="userSpaceOnUse" cx="195" cy="0" r="400"><stop stop-color="#fff4cd" stop-opacity=".08"/><stop offset=".7" stop-color="#fff4cd" stop-opacity="0"/></radialGradient>'
@@ -255,7 +256,7 @@ def receipt(bill, today, last, phone):
         if foot:
             place = f'<g transform="translate(0 {slot - 60})">'
             paper = f'<clipPath id="s"><path d="M0 0h390v{slot}H0z"/></clipPath>{GRAD}{place}{REAR}</g><g clip-path="url(#s)">{paper}</g>{place}<g class="j">{machine(bill)}</g></g>'
-        save(('phone-' if phone else '') + 'receipt-' + name, (X, a, W, b - a), titles[k], feed + (mach if foot else ''), board + paper, width)
+        save(('phone-' if phone else '') + 'receipt-' + name, (X, a, W, b - a), titles[k], feed + (mach if foot else glow if k == 0 else ''), board + paper, width)
 
 
 # ---------------------------------------------------------------- the strips
@@ -266,7 +267,7 @@ def strip(name, h, title, css, body, phone):
 
 
 def ringd(phone):
-    t = 11
+    t = 9
     X, Y, P, cols, gap = (51, 88, 9, 32, 10) if phone else (65, 106, 11.2, 64, 13)
     at = lambda i: f'M{num(X + (i % cols + .5) * P)} {Y + i // cols * gap}h0'
     rows, group = 256 // cols, {}
@@ -293,7 +294,7 @@ def ringd(phone):
 
 
 def ride(phone):
-    t = 11
+    t = 8
     plane = ['...#.......', '...##......', '#...##.....', '##..######.', '###########', '##..######.', '#...##.....', '...##......', '...#.......']
     w = '#############.'
     train = [w * 2 + '###########....', w * 2 + '#############..', '#..#..#..#..#.' * 2 + '#..#..#..#...#.', '#..#..#..#..#.' * 2 + '#..#..#..#....#',
@@ -315,7 +316,7 @@ def ride(phone):
 
 
 def camera(phone):
-    t = 12
+    t = 9
     X1, X2, Y, P, cols, cx, k, H = (145, 249, 74, 15, 6, 51, .78, 192) if phone else (208, 529, 86, 21, 12, 65, 1, 216)
 
     def grid(x, on):
@@ -333,16 +334,16 @@ def camera(phone):
 
 
 def tc100(phone):
-    t = 12
+    t = 8
     X, R, q, per, r, H, b, s, cy, dy = (51, 339, 49.6, 6, 18, 192, 18, 14.5, 92, 52) if phone else (65, 781, 61, 12, 21, 180, 25.5, 19.5, 116, 0)
     ball = ''
     for i in range(12):
-        x, y, late = X + r + 2 + i % per * q, cy + i // per * dy, f'style="animation-delay:{.9 + i * .45:.2f}s"'
+        x, y, late = X + r + 2 + i % per * q, cy + i // per * dy, f'style="animation-delay:{.6 + i * .22:.2f}s"'
         ball += (f'<circle cx="{num(x)}" cy="{y}" r="{r}" stroke="{RED if i in (1, 2, 3) else INK}" stroke-width="2.4" stroke-dasharray="4 5"/><circle class="f" cx="{num(x)}" cy="{y}" r="{r + 1.5}" fill="{INK}" {late}/>'
                  + text(str(i + 1), x, y + s * .36, s, True, PAPER, 'c', f'class="f" {late}'))
     count = ''.join(text(f'{12 - i} left' if i < 12 else 'all closed', R, 63 + i * 60 - (17 if phone else 0), s, at='r') for i in range(13))
     css = (f'.f{{animation:f {t}s infinite both step-end}}@keyframes f{{0%{{opacity:0}}1%{{opacity:1}}90%{{opacity:0}}}}.k{{transform:translateY(-720px);animation:k {t}s infinite step-end}}@keyframes k{{0%{{transform:none}}'
-           + ''.join(f'{(1.02 + i * .45) / t * 100:.2f}%{{transform:translateY({-60 * (i + 1)}px)}}' for i in range(12)) + '98%{transform:none}}')
+           + ''.join(f'{(.68 + i * .22) / t * 100:.2f}%{{transform:translateY({-60 * (i + 1)}px)}}' for i in range(12)) + '98%{transform:none}}')
     top = 28 if phone else 40
     head = text('12 holes', X, 47 if phone else 64, b, True) + (text('red: critical', X, 180, 13, fill=RED) if phone else text('red: critical', X + long('12 holes', b) + 24, 63, s, fill=RED))
     strip('tc100', H, 'Twelve holes in the TC100 camera hack, closed one by one. Three of them were critical.', css,
