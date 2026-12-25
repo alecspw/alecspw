@@ -85,6 +85,26 @@ def last_project():
     return name
 
 
+def activity():
+    """Public numbers only: contributions per day and pull requests. None if GitHub does not answer; yesterday's stats then stay up."""
+    token = os.environ.get('GITHUB_TOKEN')
+    if not token or '--offline' in sys.argv:
+        return None
+    ask = ('{user(login:"alecspw"){pullRequests(first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{state repository{isPrivate}}}'
+           'contributionsCollection{contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}')
+    r = urllib.request.Request('https://api.github.com/graphql', json.dumps({'query': ask}).encode(), {'User-Agent': 'receipt', 'Authorization': 'Bearer ' + token})
+    try:
+        with urllib.request.urlopen(r, timeout=20) as f:
+            user = json.loads(f.read(4 << 20))['data']['user']
+        year = user['contributionsCollection']['contributionCalendar']
+        days = [(datetime.date.fromisoformat(d['date']), int(d['contributionCount'])) for w in year['weeks'] for d in w['contributionDays']]
+        states = [p['state'] for p in user['pullRequests']['nodes'] if not p['repository']['isPrivate']]
+        return int(year['totalContributions']), days[-42:], states.count('OPEN'), states.count('MERGED')
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print('no stats today:', type(e).__name__)
+        return None
+
+
 def num(v):
     return f'{v:.1f}'.rstrip('0').rstrip('.')
 
@@ -324,6 +344,36 @@ def ride(phone):
           + text('here', L, rail + 30, lab) + text('there', R, rail + 30, lab, at='r'), phone)
 
 
+def stats(data, phone):
+    """The last six weeks, a column a day."""
+    total, days, still_open, merged = data
+    X, R, Y, H, b, s = (51, 339, 88, 256, 18, 14.5) if phone else (65, 781, 92, 288, 25.5, 19.5)
+    P, top = (R - X) / len(days), max(1, max(n for _, n in days))
+    unit = next(u for u in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 10 ** 9) if top <= u * 10)
+    base = Y + 9.5 * (P if not phone else 10)
+    gap = P if not phone else 10
+    best = max(range(len(days)), key=lambda i: days[i][1])
+    cols = ''
+    for i, (_, n) in enumerate(days):
+        x, full = X + (i + .5) * P, -(-n // unit)
+        cols += f'<path d="M{num(x)} {num(base)}h0" stroke="{FAINT}"/>' if not full else (
+            f'<path class="u" d="{"".join(f"M{num(x)} {num(base - k * gap)}h0" for k in range(full))}" stroke="{RED if i == best else INK}" style="animation-delay:{.2 + i * .02:.2f}s"/>')
+    day, most = days[best]
+    pulls = ', '.join(f'{n} {w}' for n, w in ((merged, 'merged'), (still_open, 'open')) if n) or 'none yet'
+    when = f'{day.day} {day.strftime("%B")}'
+    note = f'one dot is {unit}' if unit > 1 else 'one dot each'
+    if phone:
+        body = (text(f'{total:,} contributions', X, 42, b, True) + text('in the last year', X, 64, s) + text('Busiest', X, base + 26, s, fill=RED) + text(f'{when}, {most}', R, base + 26, s, fill=RED, at='r')
+                + text('Pull requests', X, base + 46, s) + text(pulls, R, base + 46, s, at='r') + text(f'Six weeks, {note}', X, base + 66, s))
+        H = round(base + 86)
+    else:
+        body = (text(f'{total:,} contributions', X, 60, b, True) + text('in the last year', R, 59, s, at='r')
+                + text(f'Busiest: {when}, {most}', X, base + 40, s, fill=RED) + text(f'Pull requests: {pulls}', R, base + 40, s, at='r') + text(f'Last six weeks, {note}', X, base + 68, s))
+        H = round(base + 92)
+    strip('stats', H, f'{total:,} contributions in the last year. Pull requests: {pulls}. Busiest day: {when}, with {most}.',
+          '.u{animation:u .2s both step-end}@keyframes u{0%{opacity:0}100%{opacity:1}}', body + f'<g stroke-width="{num(min(P, gap) * .82)}" stroke-linecap="round">{cols}</g>', phone)
+
+
 def camera(phone):
     t = 9
     X1, X2, Y, P, cols, cx, k, H = (145, 249, 74, 15, 6, 51, .78, 192) if phone else (208, 529, 86, 21, 12, 65, 1, 216)
@@ -374,8 +424,11 @@ if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
     today = datetime.datetime.now(datetime.timezone.utc).date()  # a new bill at 00:00 UTC, like ringd
     number, project = f'{(today - FIRST_BILL).days + 1:04d}', last_project()
+    numbers = activity()
     for small in (False, True):
         receipt(number, today, project, small)
         for part in (ringd, ride, camera, tc100, end):
             part(small)
+        if numbers:
+            stats(numbers, small)
     print(f'printed bill #{number}, last worked on {project}')
