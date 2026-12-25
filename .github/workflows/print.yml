@@ -15,8 +15,9 @@ jobs:
       - run: python3 print.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          STATS_TOKEN: ${{ secrets.STATS_TOKEN }} # optional, read-only
       - run: |
-          git add art
+          git add pictures pulls.json
           git diff --cached --quiet && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

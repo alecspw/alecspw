@@ -66,7 +66,7 @@ FONT = {'A': [14, 17, 17, 31, 17, 17, 17],
  ':': [0, 12, 12, 0, 12, 12, 0],
  ',': [0, 0, 0, 0, 12, 4, 8],
  '/': [0, 1, 2, 4, 8, 16, 0]}
-CODE128 = '212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split()
+
 
 
 def last_project():
@@ -85,12 +85,34 @@ def last_project():
     return name
 
 
+def pulls():
+    """(all, merged), private repos included, as bare counts. The daily job's own token cannot see private repos, so the counts are kept in
+    pulls.json and only refreshed when STATS_TOKEN (read-only) is set. They never go down: a token that sees less must not shrink them."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pulls.json')
+    with open(path, encoding='utf-8') as f:
+        kept = json.load(f)
+    every, merged = int(kept['all']), int(kept['merged'])
+    token = os.environ.get('STATS_TOKEN')
+    if token:
+        ask = '{user(login:"alecspw"){all:pullRequests{totalCount} merged:pullRequests(states:MERGED){totalCount}}}'
+        r = urllib.request.Request('https://api.github.com/graphql', json.dumps({'query': ask}).encode(), {'User-Agent': 'receipt', 'Authorization': 'Bearer ' + token})
+        try:
+            with urllib.request.urlopen(r, timeout=20) as f:
+                user = json.loads(f.read(1 << 20))['data']['user']
+            every, merged = max(every, int(user['all']['totalCount'])), max(merged, int(user['merged']['totalCount']))
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(json.dumps({'all': every, 'merged': merged}) + '\n')
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print('pull request counts not refreshed:', type(e).__name__)
+    return every, merged
+
+
 def activity():
-    """Public numbers only: contributions per day and pull requests. None if GitHub does not answer; yesterday's stats then stay up."""
+    """Contributions per day, and how many pull requests in all and merged. None if GitHub does not answer; yesterday's stats then stay up."""
     token = os.environ.get('GITHUB_TOKEN')
     if not token or '--offline' in sys.argv:
         return None
-    ask = ('{user(login:"alecspw"){pullRequests(first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{state repository{isPrivate}}}'
+    ask = ('{user(login:"alecspw"){'
            'contributionsCollection{contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}')
     r = urllib.request.Request('https://api.github.com/graphql', json.dumps({'query': ask}).encode(), {'User-Agent': 'receipt', 'Authorization': 'Bearer ' + token})
     try:
@@ -98,8 +120,7 @@ def activity():
             user = json.loads(f.read(4 << 20))['data']['user']
         year = user['contributionsCollection']['contributionCalendar']
         days = [(datetime.date.fromisoformat(d['date']), int(d['contributionCount'])) for w in year['weeks'] for d in w['contributionDays']]
-        states = [p['state'] for p in user['pullRequests']['nodes'] if not p['repository']['isPrivate']]
-        return int(year['totalContributions']), days[-42:], states.count('OPEN'), states.count('MERGED')
+        return int(year['totalContributions']), days[-42:], *pulls()
     except (OSError, ValueError, KeyError, TypeError) as e:
         print('no stats today:', type(e).__name__)
         return None
@@ -109,17 +130,6 @@ def num(v):
     return f'{v:.1f}'.rstrip('0').rstrip('.')
 
 
-def wide(s, p):
-    return (len(s) * 6 - 1) * p
-
-
-def dots(s, x, y, p, fill=INK, k=.94, at='l', attr=''):
-    x -= {'l': 0, 'c': wide(s, p) / 2, 'r': wide(s, p)}[at]
-    d = ''.join(f'M{num(x + (i * 6 + b + .5) * p)} {num(y + (r + .5) * p)}h0' for i, c in enumerate(s)
-                for r, row in enumerate(FONT.get(c, [0] * 7)) for b in range(5) if row >> (4 - b) & 1)
-    return f'<path {attr} d="{d}" stroke="{fill}" stroke-width="{num(p * k)}" stroke-linecap="round"/>'
-
-
 def bitmap(rows, x, y, p, col):
     d = ''.join(f'M{num(x + (c + .5) * p)} {num(y + (r + .5) * p)}h0' for r, t in enumerate(rows) for c, v in enumerate(t) if v == '#')
     return f'<path d="{d}" stroke="{col}" stroke-width="{num(p * .94)}" stroke-linecap="round"/>'
@@ -127,19 +137,6 @@ def bitmap(rows, x, y, p, col):
 
 def leader(a, b, y, w, ink=INK):
     return f'<path d="M{num(a)} {num(y)}H{num(b)}" stroke="{ink}" stroke-width="{w}" stroke-linecap="round" stroke-dasharray="0 {num(w * 3.4)}"/>' if b - a > 8 else ''
-
-
-def bars(t, x, y, w, h):
-    """Code 128 B. It scans."""
-    v = [ord(c) - 32 for c in t]
-    v = [104, *v, (104 + sum((i + 1) * a for i, a in enumerate(v))) % 103, 106]
-    m = [int(k) for a in v for k in CODE128[a]]
-    u, d = w / sum(m), ''
-    for i, k in enumerate(m):
-        if i % 2 == 0:
-            d += f'M{x:.2f} {y}h{k * u:.2f}v{h}h-{k * u:.2f}z'
-        x += k * u
-    return f'<path fill="{INK}" d="{d}"/>'
 
 
 def text(s, x, y, size, bold=False, fill=INK, at='l', attr=''):
@@ -222,13 +219,13 @@ def logo(word, x, y, w):
     return f'<g fill="{INK}">{d}</g>'
 
 
-def receipt(bill, today, last, phone):
+def receipt(bill, today, last):
     """One tall scene, cut into slices so each line can be a link. Every slice prints its own line, because
     slices are separate pictures and never load at the same moment: anything moving across a cut would tear.
     The cuts fall on the ruled lines of the paper, every 20, so a seam looks like one of them."""
     items = []  # (top, drawing)
     add = lambda y, d: items.append((y, d))
-    big, small, note, L, R = (18, 14.5, 13, 58, 332) if phone else (17, 13, 12, 60, 330)
+    big, small, note, L, R = (18, 14.5, 13, 58, 332)
     box = lambda y, h: f'<rect x="52" y="{y}" width="286" height="{h}" rx="2" stroke="{INK}" stroke-width="1.6" stroke-dasharray="4.8 3.2"/>'
 
     def line(y, name, label, value, ink=INK):
@@ -261,7 +258,7 @@ def receipt(bill, today, last, phone):
     glow = '.lit{animation:t 6s infinite ease-in-out}@keyframes t{0%,100%{opacity:1}50%{opacity:0}}'
     mach = ('.j{animation:j .1s .1s 15 steps(2)}@keyframes j{50%{transform:translate(.4px,.3px)}}.led{animation:l .2s .1s 8 steps(2)}@keyframes l{50%{opacity:.25}}'
             '.on{opacity:0;animation:a 1.7s both step-end}@keyframes a{0%{opacity:1}100%{opacity:0}}.off{animation:o 1.7s both step-end}@keyframes o{0%{opacity:0}100%{opacity:1}}')
-    X, W, width = (0, 390, 1170) if phone else (-87, 564, 846)
+    X, W, width = (0, 390, 1170)
     board = (f'<defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="{H}"><stop stop-color="#34302b"/><stop offset="1" stop-color="#221e1b"/></linearGradient>'
              '<radialGradient id="q" gradientUnits="userSpaceOnUse" cx="195" cy="0" r="400"><stop stop-color="#fff4cd" stop-opacity=".08"/><stop offset=".7" stop-color="#fff4cd" stop-opacity="0"/></radialGradient>'
              '<pattern id="g" x="3" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="12" cy="13.2" r="3.4" fill="#000" opacity=".35"/><circle cx="12" cy="12" r="3.2" fill="#12100e"/></pattern></defs>'
@@ -285,55 +282,41 @@ def receipt(bill, today, last, phone):
         if foot:
             place = f'<g transform="translate(0 {slot - 60})">'
             paper = f'<clipPath id="s"><path d="M0 0h390v{slot}H0z"/></clipPath>{GRAD}{place}{REAR}</g><g clip-path="url(#s)">{paper}</g>{place}<g class="j">{machine(bill)}</g></g>'
-        save(('phone-' if phone else '') + 'receipt-' + name, (X, a, W, b - a), titles[k], css, board + paper, width)
+        save('receipt-' + name, (X, a, W, b - a), titles[k], css, board + paper, width)
 
 
 # ---------------------------------------------------------------- the strips
 
-def strip(name, h, title, css, body, phone):
-    w = 390 if phone else 846
-    save(('phone-' if phone else '') + name, (0, 0, w, h), title, css, sheet(w, h, 24 if phone else 36) + body)
+def strip(name, h, title, css, body):
+    w = 390
+    save(name, (0, 0, w, h), title, css, sheet(w, h, 24) + body)
 
 
-def ringd(phone):
+def ringd():
     t = 9
-    X, Y, P, cols, gap = (51, 88, 9, 32, 10) if phone else (65, 106, 11.2, 64, 13)
+    X, Y, P, cols, gap = (51, 88, 9, 32, 10)
     at = lambda i: f'M{num(X + (i % cols + .5) * P)} {Y + i // cols * gap}h0'
     rows, group = 256 // cols, {}
     for i in range(56, 256):
         group.setdefault((i % cols // 4, i // cols), []).append(at(i))
     gone = ''.join(f'<path class="h gone" d="{"".join(d)}" stroke="{RED}" style="animation-delay:{(rows - 1 - r) * 1.28 / rows + q * .02 - t:.2f}s"/>' for (q, r), d in group.items())
-    if phone:
-        head = text('One player', X, 42, 18, True)
-        before = head + text('256 bytes, 4 cache lines', X, 64, 14.5)
-        after = head + text('56 bytes, 1 cache line', X, 64, 14.5) + text('56 used', X, 128, 14.5) + text('8 free', 339, 128, 14.5, fill='#6d6658', at='r')
-    else:
-        labels, c = '', 0
-        for n, k in [('id', 8), ('name', 16), ('score', 8), ('days', 8), ('streak', 8), ('history', 8)]:
-            x = X + c * P
-            labels += f'<path d="M{num(x + 1)} {Y + 14}v7h{num(k * P - 4)}v-7" stroke="{INK}" stroke-width="2"/>' + text(n, x + 1, Y + 42, 17)
-            c += k
-        labels += text('free', X + 56 * P + 6, Y + 42, 17, fill='#6d6658')
-        head = lambda v: text('One player', X, 64, 25.5, True) + text(v, 781, 63, 19.5, at='r')
-        before, after = head('256 bytes, 4 cache lines'), head('56 bytes, 1 cache line') + labels
+    head = text('One player', X, 42, 18, True)
+    before = head + text('256 bytes, 4 cache lines', X, 64, 14.5)
+    after = head + text('56 bytes, 1 cache line', X, 64, 14.5) + text('56 used', X, 128, 14.5) + text('8 free', 339, 128, 14.5, fill='#6d6658', at='r')
     css = (f'.h{{animation:h {t}s infinite both step-end}}@keyframes h{{0%{{opacity:1}}17%{{opacity:0}}97%{{opacity:1}}}}.w{{opacity:0;animation:w {t}s infinite step-end}}@keyframes w{{0%{{opacity:1}}29%{{opacity:0}}97%{{opacity:1}}}}'
            f'.n{{animation:n {t}s infinite step-end}}@keyframes n{{0%{{opacity:0}}31%{{opacity:1}}97%{{opacity:0}}}}')
-    strip('ringd', 192 if phone else 180, 'One ringd player used to take 256 bytes. Now it takes 56 and fits in one 64-byte cache line.', css,
-          f'<g class="w">{before}</g><g class="n">{after}</g><g stroke-width="{7.4 if phone else 9}" stroke-linecap="round"><path d="{"".join(map(at, range(64)))}" stroke="{FAINT}"/><path d="{"".join(map(at, range(56)))}" stroke="{INK}"/>{gone}</g>', phone)
+    strip('ringd', 192, 'One ringd player used to take 256 bytes. Now it takes 56 and fits in one 64-byte cache line.', css,
+          f'<g class="w">{before}</g><g class="n">{after}</g><g stroke-width="7.4" stroke-linecap="round"><path d="{"".join(map(at, range(64)))}" stroke="{FAINT}"/><path d="{"".join(map(at, range(56)))}" stroke="{INK}"/>{gone}</g>')
 
 
-def ride(phone):
+def ride():
     t = 8
     plane = ['...#.......', '...##......', '#...##.....', '##..######.', '###########', '##..######.', '#...##.....', '...##......', '...#.......']
     w = '#############.'
     train = [w * 2 + '###########....', w * 2 + '#############..', '#..#..#..#..#.' * 2 + '#..#..#..#...#.', '#..#..#..#..#.' * 2 + '#..#..#..#....#',
              w * 2 + '###############', w * 2 + '###############', '.##.......##..' * 2 + '.##........##..']
-    if phone:
-        W, H, L, R, py, pp, rail, tp, lab, u = 390, 216, 51, 339, 78, 3.4, 172, 3.6, 14.5, 24
-        head = text('See the train before', L, 42, 18, True) + text('you book the flight', L, 64, 18, True)
-    else:
-        W, H, L, R, py, pp, rail, tp, lab, u = 846, 252, 65, 781, 82, 4.6, 194, 5, 19.5, 36
-        head = text('See the train before you book the flight', L, 64, 25.5, True)
+    W, H, L, R, py, pp, rail, tp, lab, u = 390, 216, 51, 339, 78, 3.4, 172, 3.6, 14.5, 24
+    head = text('See the train before', L, 42, 18, True) + text('you book the flight', L, 64, 18, True)
     tx, trail = R - 43 * tp, 20 * pp
     css = (f'.a{{animation:a {t}s infinite both linear}}@keyframes a{{0%{{transform:translateX(-60px)}}34%,100%{{transform:translateX({num(W + trail)}px)}}}}'
            f'.t{{animation:t {t}s infinite both}}@keyframes t{{0%,28%{{transform:translateX({num(-tx - 44 * tp)}px);animation-timing-function:cubic-bezier(.1,.7,.2,1)}}56%,93%{{transform:none;animation-timing-function:cubic-bezier(.7,0,.9,.4)}}100%{{transform:translateX({num(46 * tp + 40)}px)}}}}')
@@ -341,17 +324,17 @@ def ride(phone):
           head + f'<clipPath id="k"><rect x="{u + 2}" width="{W - 2 * u - 4}" height="{H}"/></clipPath><g clip-path="url(#k)"><g class="a gone">' + bitmap(plane, 0, py, pp, RED)
           + f'<path d="M-12 {num(py + 4.5 * pp)}H{num(-trail)}" stroke="{RED}" stroke-width="{num(pp * .87)}" stroke-linecap="round" stroke-dasharray="0 {num(pp * 2.4)}"/></g><g class="t">'
           + bitmap(train, tx, rail - 8 * tp, tp, INK) + f'</g></g><path d="M{L} {rail}H{R}" stroke="{INK}" stroke-width="3"/><path d="M{L + 4} {rail + 6}H{R}" stroke="{INK}" stroke-width="7" stroke-dasharray="5 13" opacity=".55"/>'
-          + text('here', L, rail + 30, lab) + text('there', R, rail + 30, lab, at='r'), phone)
+          + text('here', L, rail + 30, lab) + text('there', R, rail + 30, lab, at='r'))
 
 
-def stats(data, phone):
+def stats(data):
     """The last six weeks, a column a day."""
-    total, days, still_open, merged = data
-    X, R, Y, H, b, s = (51, 339, 88, 256, 18, 14.5) if phone else (65, 781, 92, 288, 25.5, 19.5)
+    total, days, every, merged = data
+    X, R, Y, H, b, s = (51, 339, 88, 256, 18, 14.5)
     P, top = (R - X) / len(days), max(1, max(n for _, n in days))
     unit = next(u for u in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 10 ** 9) if top <= u * 10)
-    base = Y + 9.5 * (P if not phone else 10)
-    gap = P if not phone else 10
+    base = Y + 9.5 * 10
+    gap = 10
     best = max(range(len(days)), key=lambda i: days[i][1])
     cols = ''
     for i, (_, n) in enumerate(days):
@@ -359,24 +342,19 @@ def stats(data, phone):
         cols += f'<path d="M{num(x)} {num(base)}h0" stroke="{FAINT}"/>' if not full else (
             f'<path class="u" d="{"".join(f"M{num(x)} {num(base - k * gap)}h0" for k in range(full))}" stroke="{RED if i == best else INK}" style="animation-delay:{.2 + i * .02:.2f}s"/>')
     day, most = days[best]
-    pulls = ', '.join(f'{n} {w}' for n, w in ((merged, 'merged'), (still_open, 'open')) if n) or 'none yet'
+    prs = f'{every:,}, {merged:,} merged'
     when = f'{day.day} {day.strftime("%B")}'
     note = f'one dot is {unit}' if unit > 1 else 'one dot each'
-    if phone:
-        body = (text(f'{total:,} contributions', X, 42, b, True) + text('in the last year', X, 64, s) + text('Busiest', X, base + 26, s, fill=RED) + text(f'{when}, {most}', R, base + 26, s, fill=RED, at='r')
-                + text('Pull requests', X, base + 46, s) + text(pulls, R, base + 46, s, at='r') + text(f'Six weeks, {note}', X, base + 66, s))
-        H = round(base + 86)
-    else:
-        body = (text(f'{total:,} contributions', X, 60, b, True) + text('in the last year', R, 59, s, at='r')
-                + text(f'Busiest: {when}, {most}', X, base + 40, s, fill=RED) + text(f'Pull requests: {pulls}', R, base + 40, s, at='r') + text(f'Last six weeks, {note}', X, base + 68, s))
-        H = round(base + 92)
-    strip('stats', H, f'{total:,} contributions in the last year. Pull requests: {pulls}. Busiest day: {when}, with {most}.',
-          '.u{animation:u .2s both step-end}@keyframes u{0%{opacity:0}100%{opacity:1}}', body + f'<g stroke-width="{num(min(P, gap) * .82)}" stroke-linecap="round">{cols}</g>', phone)
+    body = (text(f'{total:,} contributions', X, 42, b, True) + text('in the last year', X, 64, s) + text('Busiest', X, base + 26, s, fill=RED) + text(f'{when}, {most}', R, base + 26, s, fill=RED, at='r')
+            + text('Pull requests', X, base + 46, s) + text(prs, R, base + 46, s, at='r') + text('Private repos included', X, base + 66, s) + text(f'Six weeks, {note}', X, base + 86, s))
+    H = round(base + 106)
+    strip('stats', H, f'{total:,} contributions in the last year. Pull requests: {prs}, private repos included. Busiest day: {when}, with {most}.',
+          '.u{animation:u .2s both step-end}@keyframes u{0%{opacity:0}100%{opacity:1}}', body + f'<g stroke-width="{num(min(P, gap) * .82)}" stroke-linecap="round">{cols}</g>')
 
 
-def camera(phone):
+def camera():
     t = 9
-    X1, X2, Y, P, cols, cx, k, H = (145, 249, 74, 15, 6, 51, .78, 192) if phone else (208, 529, 86, 21, 12, 65, 1, 216)
+    X1, X2, Y, P, cols, cx, k, H = (145, 249, 74, 15, 6, 51, .78, 192)
 
     def grid(x, on):
         columns = [''.join(f'M{num(x + (c + .5) * P)} {num(Y + (r + .5) * P)}h0' for r in range(5)) for c in range(cols)]
@@ -384,51 +362,39 @@ def camera(phone):
         return f'<g stroke-width="{num(P * .81)}" stroke-linecap="round"><path d="{"".join(columns)}" stroke="{FAINT}"/>{ink}</g>'
     card = (f'<g transform="translate({cx} {Y - 6}) scale({k})"><g class="c"><path fill="#44362b" d="M6 0h62l26 26v84a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6z"/><path d="M16 10v22M30 10v22M44 10v22M58 10v22" stroke="#e2d7ba" stroke-width="8"/>'
             + text('micro', 47, 72, 17, True, '#e2d7ba', 'c') + text('SD', 47, 94, 17, True, '#e2d7ba', 'c') + '</g></g>')
-    b, s = (18, 14.5) if phone else (25.5, 19.5)
-    label = (text('RAM', X1, 48, b, True) + text('Flash', X2, 48, b, True) + text('my code', X1, 170, s) + text('0 bytes', X2, 170, s)) if phone else (
-        text('RAM', X1, 64, b, True) + text('my code', X1 + 252, 63, s, at='r') + text('Flash', X2, 64, b, True) + text('0 bytes', X2 + 252, 63, s, at='r'))
+    b, s = (18, 14.5)
+    label = text('RAM', X1, 48, b, True) + text('Flash', X2, 48, b, True) + text('my code', X1, 170, s) + text('0 bytes', X2, 170, s)
     css = (f'.c{{animation:c {t}s infinite both steps(8)}}@keyframes c{{0%{{transform:translateY(-220px)}}7%,68%{{transform:none}}75%,100%{{transform:translateY(-220px)}}}}'
            f'.m{{animation:m {t}s infinite both step-end}}@keyframes m{{0%{{opacity:0}}10%{{opacity:1}}74%{{opacity:0}}}}')
-    strip('camera', H, 'Imou camera jailbreak: everything loads from the card into RAM. Flash gets 0 bytes, and without the card the camera is stock again.', css, card + label + grid(X1, True) + grid(X2, False), phone)
+    strip('camera', H, 'Imou camera jailbreak: everything loads from the card into RAM. Flash gets 0 bytes, and without the card the camera is stock again.', css, card + label + grid(X1, True) + grid(X2, False))
 
 
-def tc100(phone):
+def tc100():
     t = 8
-    X, R, q, per, r, H, b, s, cy, dy = (51, 339, 49.6, 6, 18, 192, 18, 14.5, 92, 52) if phone else (65, 781, 61, 12, 21, 180, 25.5, 19.5, 116, 0)
+    X, R, q, per, r, H, b, s, cy, dy = (51, 339, 49.6, 6, 18, 192, 18, 14.5, 92, 52)
     ball = ''
     for i in range(12):
         x, y, late = X + r + 2 + i % per * q, cy + i // per * dy, f'style="animation-delay:{.6 + i * .22:.2f}s"'
         ball += (f'<circle cx="{num(x)}" cy="{y}" r="{r}" stroke="{RED if i in (1, 2, 3) else INK}" stroke-width="2.4" stroke-dasharray="4 5"/><circle class="f" cx="{num(x)}" cy="{y}" r="{r + 1.5}" fill="{INK}" {late}/>'
                  + text(str(i + 1), x, y + s * .36, s, True, PAPER, 'c', f'class="f" {late}'))
-    count = ''.join(text(f'{12 - i} left' if i < 12 else 'all closed', R, 63 + i * 60 - (17 if phone else 0), s, at='r') for i in range(13))
+    count = ''.join(text(f'{12 - i} left' if i < 12 else 'all closed', R, 63 + i * 60 - 17, s, at='r') for i in range(13))
     css = (f'.f{{animation:f {t}s infinite both step-end}}@keyframes f{{0%{{opacity:0}}1%{{opacity:1}}90%{{opacity:0}}}}.k{{transform:translateY(-720px);animation:k {t}s infinite step-end}}@keyframes k{{0%{{transform:none}}'
            + ''.join(f'{(.68 + i * .22) / t * 100:.2f}%{{transform:translateY({-60 * (i + 1)}px)}}' for i in range(12)) + '98%{transform:none}}')
-    top = 28 if phone else 40
-    head = text('12 holes', X, 47 if phone else 64, b, True) + (text('red: critical', X, 180, 13, fill=RED) if phone else text('red: critical', X + long('12 holes', b) + 24, 63, s, fill=RED))
+    top = 28
+    head = text('12 holes', X, 47, b, True) + (text('red: critical', X, 180, 13, fill=RED))
     strip('tc100', H, 'Twelve holes in the TC100 camera hack, closed one by one. Three of them were critical.', css,
-          head + f'<clipPath id="c"><rect x="{X}" y="{top}" width="{R - X}" height="34"/></clipPath><g clip-path="url(#c)"><g class="k">{count}</g></g>' + ball, phone)
-
-
-def end(phone):
-    w, h, u = (390, 168, 24) if phone else (846, 196, 36)
-    n = 22 if phone else 47
-    teeth = ''.join(f'L{num(w - (i + .5) * w / n)} {h - (14 if i % 2 == 0 else 3)}' for i in range(n))
-    body = (dots('THANK YOU', 195, 34, 3.6, at='c') + text('No refunds, it was all free', 195, 84, 14.5, at='c') + bars('github.com/alecspw', 65, 104, 260, 32)) if phone else (
-        dots('THANK YOU', 423, 36, 5, at='c') + text('No refunds, it was all free', 423, 104, 19.5, at='c') + bars('github.com/alecspw', 243, 126, 360, 40))
-    save(('phone-' if phone else '') + 'end', (0, 0, w, h), 'Thank you. No refunds, it was all free.', '',
-         f'<clipPath id="z"><path d="M0 0H{w}V{h - 6}{teeth}L0 {h - 6}z"/></clipPath><g clip-path="url(#z)">{sheet(w, h, u)}{body}</g>')
+          head + f'<clipPath id="c"><rect x="{X}" y="{top}" width="{R - X}" height="34"/></clipPath><g clip-path="url(#c)"><g class="k">{count}</g></g>' + ball)
 
 
 if __name__ == '__main__':
-    OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'art')
+    OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pictures')
     os.makedirs(OUT, exist_ok=True)
     today = datetime.datetime.now(datetime.timezone.utc).date()  # a new bill at 00:00 UTC, like ringd
     number, project = f'{(today - FIRST_BILL).days + 1:04d}', last_project()
     numbers = activity()
-    for small in (False, True):
-        receipt(number, today, project, small)
-        for part in (ringd, ride, camera, tc100, end):
-            part(small)
-        if numbers:
-            stats(numbers, small)
+    receipt(number, today, project)
+    for part in (ringd, ride, camera, tc100):
+        part()
+    if numbers:
+        stats(numbers)
     print(f'printed bill #{number}, last worked on {project}')
